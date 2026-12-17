@@ -19,5 +19,6 @@ def get_client() -> MongoClient:
 def get_database():
     name = os.getenv("MONGODB_DATABASE", "flyrank_blog_agent")
     database = get_client()[name]
-    database.blogs.create_index("created_at")
+    database.blogs.create_index([("owner_id", 1), ("created_at", -1)])
+    database.users.create_index("email", unique=True)
     return database
