@@ -734,6 +734,28 @@ def generate_and_place_images(state: State) -> dict:
         md = re.sub(r"\[\[IMAGE_\d+\]\]", "", md).strip() + "\n"
         return {"final": md}
 
+    # Vercel functions have an ephemeral, mostly read-only project directory.
+    # Do not create images/ or write PNG files there: that raises OSError and
+    # would leave Markdown links pointing to files that cannot be served anyway.
+    # Keep the blog workflow intact and turn planned diagrams into useful text.
+    if os.getenv("VERCEL") == "1" or os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
+        for index, spec in enumerate(image_specs, start=1):
+            placeholder = spec.get("placeholder", f"[[IMAGE_{index}]]")
+            caption = (spec.get("caption") or "Diagram omitted in hosted deployment.").strip()
+            alt = (spec.get("alt") or "").strip()
+            description = f"> **Diagram:** {caption}"
+            if alt:
+                description += f"\n>\n> {alt}"
+            md = md.replace(placeholder, description)
+        md = re.sub(r"\[\[IMAGE_\d+\]\]", "", md).strip() + "\n"
+        if len(md.strip()) < 30:
+            fallback_md = (state.get("merged_md") or "").strip()
+            if len(fallback_md) >= 30:
+                md = fallback_md + "\n"
+            else:
+                raise ValueError("Refusing to return an empty/near-empty blog.")
+        return {"final": md}
+
     images_dir = Path("images")
     images_dir.mkdir(exist_ok=True)
 
