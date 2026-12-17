@@ -25,16 +25,15 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
-def create_access_token(user_id: str, email: str) -> str:
-    expires = datetime.now(timezone.utc) + timedelta(
-        minutes=int(os.getenv("JWT_EXPIRE_MINUTES", "720"))
-    )
-    return jwt.encode(
-        {"sub": user_id, "email": email, "exp": expires},
-        _jwt_secret(),
-        algorithm="HS256",
-    )
+def make_token(user_id: str, email: str) -> str:
+    expires = datetime.now(timezone.utc) + timedelta(minutes=int(os.getenv("JWT_EXPIRE_MINUTES", "720")))
+    return jwt.encode({"sub": user_id, "email": email, "exp": expires}, _jwt_secret(), algorithm="HS256")
 
 
-def decode_access_token(token: str) -> dict:
+def read_token(token: str) -> dict:
     return jwt.decode(token, _jwt_secret(), algorithms=["HS256"])
+
+
+# Names used by the staged M3 API are retained as aliases.
+create_access_token = make_token
+decode_access_token = read_token
