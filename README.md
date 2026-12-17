@@ -2,6 +2,18 @@
 
 This folder contains the staged capstone application, based on the existing LangGraph blog writer. M4 makes the current build runnable by another developer. The API and Streamlit portal use the same generation workflow; generated Markdown and blog metadata are saved in MongoDB Atlas, then fetched for the portal history/preview. Image files are kept locally under `images/`.
 
+## Concepts implemented (five, no swaps)
+
+| Concept from the brief | Implementation in this repository |
+| --- | --- |
+| API endpoints | `main.py`: health, registration/login, blog generation/history/detail, PDF report, and LLM usage routes; request validation and status codes |
+| Database | `database.py` and `storage.py`: MongoDB Atlas users, blogs, and audit records that persist across restarts |
+| Authentication | `security.py` and `main.py`: bcrypt password hashes and expiring JWTs protecting blog, report, and usage routes |
+| Reporting - PDF | `GET /blogs/{blog_id}/report.pdf`: authenticated PDF export for a saved blog |
+| LLM integration | `bwa_backend_streamlit_fixed.py` is the existing LangGraph workflow, invoked by `POST /blogs`; `llm_audit.py` records model, duration, token use, and provider-reported cost when available |
+
+No swaps from the brief's second table are used. The API audit stores `cost_usd` as null only when the model provider does not return cost data; the code does not invent a price.
+
 ## Prerequisites
 
 - Windows 10/11 and Python 3.10+
@@ -65,6 +77,9 @@ Enter a demo email and password when prompted. This inserts one sample blog and 
 - `GET /health` - confirms API and Atlas connectivity.
 - `POST /auth/register` and `POST /auth/login` - create account or issue a JWT.
 - `POST /blogs` - JWT-protected generation through LangGraph and MongoDB persistence.
+- `GET /blogs` and `GET /blogs/{blog_id}` - owner-scoped saved history/detail.
+- `GET /blogs/{blog_id}/report.pdf` - owner-scoped PDF report.
+- `GET /usage` - owner-scoped LLM usage/cost audit entries.
 - Swagger docs: `http://127.0.0.1:8000/docs`.
 
 Invalid request data returns 422, missing/invalid JWT returns 401, duplicate email returns 409, Atlas unavailable returns 503, and generation/provider failures return 502. If Atlas times out, check the cluster status and Network Access IP allowlist. If provider calls fail, check the corresponding API key and provider quota.
@@ -72,3 +87,17 @@ Invalid request data returns 422, missing/invalid JWT returns 401, duplicate ema
 ## Demo data policy
 
 Use a topic you are comfortable storing in Atlas. The seed script creates only one sample blog per account and stores passwords as bcrypt hashes. Do not use personal or confidential content.
+
+## Capstone requirements checklist
+
+- [x] Problem, audience, 10x target, five concepts, and non-goal are written in the overview draft.
+- [x] Five first-table concepts are implemented and mapped to code above; no swaps are used.
+- [x] Setup and two-terminal launch commands are documented.
+- [x] `.env*`, `.venv`, and generated `images/` artifacts are ignored by Git.
+- [x] A repeatable Atlas demo-data seeder and five-minute demo path are included.
+- [ ] Replace the name placeholder in the overview filename and document.
+- [ ] Run the README demo against the intended Atlas cluster and confirm generation, persistence, PDF download, and usage logging.
+- [ ] Confirm a stranger can follow the README on a clean machine.
+- [ ] Push this complete project to one new public GitHub repository, then submit that repository URL and the overview document through the portal.
+
+The last four checks require your name, Atlas credentials/provider keys, a clean-machine run, and your GitHub/portal account. The Python sources passed a syntax check. The local API import smoke check did not complete because the existing `.venv` is missing ReportLab; install the full `requirements.txt` before running the app.

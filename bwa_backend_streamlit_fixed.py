@@ -266,9 +266,7 @@ Rules:
 """
 def research_node(state:State)->dict:
     queries=(state.get("queries",[]) or [])
-    # Keep the LLM's research-extraction prompt bounded. Search APIs often return
-    # long page excerpts; sending every full excerpt can exceed the model's output
-    # budget when it serializes the evidence list.
+   
     raw_results:List[dict]=[]
     for q in queries[:5]:
         raw_results.extend(_tavily_search(q, max_results=2))

@@ -1,4 +1,8 @@
-.env
+.env*
+!.env.example
 .venv/
 __pycache__/
 *.py[cod]
+images/
+.streamlit/secrets.toml
+*.log

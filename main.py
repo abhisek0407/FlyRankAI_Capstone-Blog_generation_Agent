@@ -1,16 +1,26 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+from html import escape
+from io import BytesIO
+import os
+import re
+import time
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi.responses import Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
 from pymongo.errors import DuplicateKeyError, PyMongoError
+from reportlab.lib.pagesizes import letter
+from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 
 from database import get_database
 from security import make_token, read_token, hash_password, verify_password
-from storage import get_blog, save_blog
+from storage import get_blog, list_blogs, list_llm_logs, log_llm_event, save_blog
+from llm_audit import UsageAuditCallback
 
 load_dotenv()
 
@@ -99,6 +109,10 @@ def login(credentials: Credentials) -> TokenResponse:
 @app.post("/blogs", response_model=BlogResponse, status_code=status.HTTP_201_CREATED)
 def create_blog(request: CreateBlogRequest, user: dict = Depends(get_current_user)) -> BlogResponse:
     """Run the existing LangGraph blog workflow, persist it, fetch it back, and return it."""
+    started = time.perf_counter()
+    audit = UsageAuditCallback()
+    blog_id = None
+    run_status = "error"
     try:
         from bwa_backend_streamlit_fixed import app as graph
         result = graph.invoke({
@@ -110,7 +124,7 @@ def create_blog(request: CreateBlogRequest, user: dict = Depends(get_current_use
             "queries": [],
             "image_specs": [],
             "images": [],
-        })
+        }, config={"callbacks": [audit]})
         markdown = result.get("final", "")
         if not markdown.strip():
             raise HTTPException(status_code=502, detail="The blog generator returned empty content")
@@ -125,6 +139,7 @@ def create_blog(request: CreateBlogRequest, user: dict = Depends(get_current_use
         saved = get_blog(user["id"], blog_id)
         if not saved:
             raise HTTPException(status_code=500, detail="Generated blog was saved but could not be fetched")
+        run_status = "success"
         return BlogResponse(
             id=saved["id"], topic=saved["topic"], title=saved["title"],
             markdown=saved["markdown"], created_at=saved["created_at"],
@@ -135,3 +150,82 @@ def create_blog(request: CreateBlogRequest, user: dict = Depends(get_current_use
         raise HTTPException(status_code=503, detail="MongoDB is unavailable") from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Blog generation failed: {type(exc).__name__}") from exc
+    finally:
+        try:
+            token_usage, cost_usd, reported_model = audit.summary()
+            log_llm_event(
+                user["id"], blog_id, reported_model or os.getenv("LLM_MODEL", "openrouter/free"),
+                int((time.perf_counter() - started) * 1000), run_status, token_usage, cost_usd,
+            )
+        except Exception:
+            # Audit logging must not mask the generation/API result.
+            pass
+
+
+@app.get("/blogs")
+def get_blogs(user: dict = Depends(get_current_user)):
+    try:
+        return {"items": list_blogs(user["id"])}
+    except (RuntimeError, PyMongoError) as exc:
+        raise HTTPException(status_code=503, detail="MongoDB is unavailable") from exc
+
+
+@app.get("/usage")
+def get_usage_logs(user: dict = Depends(get_current_user)):
+    """Return this user's LLM token/cost audit entries."""
+    try:
+        return {"items": list_llm_logs(user["id"])}
+    except (RuntimeError, PyMongoError) as exc:
+        raise HTTPException(status_code=503, detail="MongoDB is unavailable") from exc
+
+
+@app.get("/blogs/{blog_id}")
+def get_blog_endpoint(blog_id: str, user: dict = Depends(get_current_user)):
+    try:
+        blog = get_blog(user["id"], blog_id)
+    except (RuntimeError, PyMongoError) as exc:
+        raise HTTPException(status_code=503, detail="MongoDB is unavailable") from exc
+    if not blog:
+        raise HTTPException(status_code=404, detail="Blog not found")
+    return blog
+
+
+@app.get("/blogs/{blog_id}/report.pdf")
+def blog_pdf(blog_id: str, user: dict = Depends(get_current_user)):
+    try:
+        blog = get_blog(user["id"], blog_id)
+    except (RuntimeError, PyMongoError) as exc:
+        raise HTTPException(status_code=503, detail="MongoDB is unavailable") from exc
+    if not blog:
+        raise HTTPException(status_code=404, detail="Blog not found")
+
+    buffer = BytesIO()
+    styles = getSampleStyleSheet()
+    document = SimpleDocTemplate(buffer, pagesize=letter, title=blog["title"])
+    story = [
+        Paragraph(escape(blog["title"]), styles["Title"]),
+        Paragraph(f"Topic: {escape(blog['topic'])}", styles["Normal"]),
+        Spacer(1, 16),
+    ]
+    for raw_line in blog["markdown"].splitlines():
+        line = raw_line.strip()
+        if not line:
+            story.append(Spacer(1, 6))
+            continue
+        line = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", line)
+        line = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"\1 (\2)", line)
+        if line.startswith("### "):
+            style, line = styles["Heading3"], line[4:]
+        elif line.startswith("## "):
+            style, line = styles["Heading2"], line[3:]
+        elif line.startswith("# "):
+            continue
+        else:
+            style = styles["BodyText"]
+        story.append(Paragraph(escape(line), style))
+    document.build(story)
+    filename = re.sub(r"[^a-zA-Z0-9_-]+", "_", blog["title"]).strip("_")[:80] or "blog"
+    return Response(
+        buffer.getvalue(), media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}.pdf"'},
+    )
