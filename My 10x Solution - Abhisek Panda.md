@@ -1,4 +1,4 @@
-# My 10x Solution - [Your Name and Surname]
+# My 10x Solution - Abhisek Panda
 
 ## What problem does this solve?
 
